@@ -1,0 +1,31 @@
+[package]
+name = "little_kingdom"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["Andrei"]
+description = "A gentle unicorn-and-princess island toy for very young children: tap, watch, match colours and shapes, count to five."
+
+[dependencies]
+lewton = "0.10"
+# Same engine and feature set as Archipelago, so both games share one compiled copy of it.
+bevy = { version = "0.19.0", default-features = false, features = [
+    "default_app",
+    "std",
+    "bevy_winit",
+    "bevy_clipboard",
+    "default_font",
+    "multi_threaded",
+    "webgl2",
+    "x11",
+    "wayland",
+    "custom_cursor",
+    "sysinfo_plugin",
+    "2d_bevy_render",
+    "3d_bevy_render",
+    "ui_api",
+    "ui_bevy_render",
+    "bevy_ui_widgets",
+    "scene",
+    "picking",
+] }
