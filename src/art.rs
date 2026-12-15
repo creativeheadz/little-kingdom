@@ -67,14 +67,19 @@ impl Kit {
             ("white", [0.98, 0.97, 0.99]),
             ("cream", [0.99, 0.94, 0.86]),
             ("blush", [0.99, 0.80, 0.86]),
+            ("peach", [0.99, 0.80, 0.68]),
             ("pink", [0.98, 0.60, 0.78]),
             ("rose", [0.93, 0.36, 0.60]),
+            ("coral", [0.98, 0.46, 0.44]),
             ("lilac", [0.80, 0.70, 0.96]),
             ("purple", [0.56, 0.40, 0.84]),
             ("mint", [0.72, 0.93, 0.84]),
+            ("butter", [0.99, 0.88, 0.34]),
+            ("orange", [0.98, 0.56, 0.22]),
             ("leaf", [0.42, 0.74, 0.44]),
             ("stem", [0.36, 0.66, 0.38]),
             ("trunk", [0.62, 0.44, 0.32]),
+            ("wood", [0.76, 0.54, 0.36]),
             ("door", [0.55, 0.36, 0.30]),
             ("red", [0.92, 0.26, 0.30]),
             ("black", [0.12, 0.10, 0.14]),
@@ -101,6 +106,17 @@ impl Kit {
         mats.insert("window", shiny([1.0, 0.86, 0.52], 1.6));
         mats.insert("heart", shiny([0.98, 0.38, 0.58], 1.0));
         mats.insert("drop", shiny([0.55, 0.78, 1.0], 0.6));
+        mats.insert("firefly", shiny([0.98, 0.96, 0.45], 2.4));
+        mats.insert("flame", shiny([1.0, 0.78, 0.25], 2.4));
+        mats.insert(
+            "pond",
+            materials.add(StandardMaterial {
+                base_color: Color::srgb(0.32, 0.82, 0.94),
+                emissive: LinearRgba::new(0.06, 0.18, 0.22, 1.0),
+                perceptual_roughness: 0.18,
+                ..default()
+            }),
+        );
         mats.insert(
             "cloud",
             materials.add(StandardMaterial {
@@ -262,33 +278,45 @@ fn token_mesh(outline: &[Vec2], depth: f32) -> Mesh {
     mesh
 }
 
-pub const MEADOW_RADIUS: f32 = 11.0;
+pub const ISLAND_RX: f32 = 21.5;
+pub const ISLAND_RZ: f32 = 15.0;
+pub const POND_CENTER: Vec3 = Vec3::new(13.8, 0.0, 2.4);
+pub const POND_RADIUS: f32 = 3.8;
 
-fn island_height(r: f32) -> f32 {
-    if r < 11.6 {
+/// Normalized distance from island centre: <= 1.0 is meadow, 1.0..1.18 is sandy beach.
+pub fn island_norm_r(x: f32, z: f32) -> f32 {
+    let nx = x / ISLAND_RX;
+    let nz = z / ISLAND_RZ;
+    (nx * nx + nz * nz).sqrt()
+}
+
+fn island_height(nr: f32) -> f32 {
+    if nr < 1.02 {
         0.0
-    } else if r < 14.0 {
-        -0.22 * ((r - 11.6) / 2.4)
+    } else if nr < 1.22 {
+        -0.24 * ((nr - 1.02) / 0.20)
     } else {
-        -0.22 - 1.2 * ((r - 14.0) / 2.0)
+        -0.24 - 1.3 * ((nr - 1.22) / 0.18)
     }
 }
 
-/// A round island: flat pastel meadow, a ring of pale sand, then a slope under the water.
+/// A wide pastel island: flat sunny meadow, a warm sandy beach rim, then a slope under the water.
 fn island_mesh() -> Mesh {
-    const RINGS: usize = 32;
-    const SECTORS: usize = 72;
+    const RINGS: usize = 40;
+    const SECTORS: usize = 96;
     let mut pos = vec![[0.0, 0.0, 0.0]];
     let mut col = vec![[0.56, 0.86, 0.56, 1.0]];
     for ring in 1..=RINGS {
-        let r = ring as f32 / RINGS as f32 * 16.0;
+        let nr = ring as f32 / RINGS as f32 * 1.40;
         for s in 0..SECTORS {
             let a = s as f32 / SECTORS as f32 * TAU;
-            pos.push([a.cos() * r, island_height(r), a.sin() * r]);
-            let patch = ((a * 5.0).sin() * (r * 0.9).cos()) * 0.035;
+            let x = a.cos() * nr * ISLAND_RX;
+            let z = a.sin() * nr * ISLAND_RZ;
+            pos.push([x, island_height(nr), z]);
+            let patch = ((a * 6.0).sin() * (nr * 5.0).cos()) * 0.035;
             let grass = [0.56 + patch, 0.86 + patch * 0.6, 0.56 - patch];
             let sand = [0.99, 0.92, 0.76];
-            let k = ((r - 11.2) / 1.2).clamp(0.0, 1.0);
+            let k = ((nr - 0.98) / 0.10).clamp(0.0, 1.0);
             col.push([
                 grass[0] + (sand[0] - grass[0]) * k,
                 grass[1] + (sand[1] - grass[1]) * k,
@@ -394,17 +422,345 @@ pub fn spawn_island(commands: &mut Commands, kit: &Kit, meshes: &mut Assets<Mesh
         Transform::from_xyz(0.0, -0.30, 0.0).with_scale(Vec3::new(900.0, 1.0, 900.0)),
         NotShadowCaster,
     ));
-    // Stepping stones from the castle gate into the meadow
-    for (k, (x, z)) in [(0.0, -3.3), (0.35, -2.2), (-0.3, -1.1), (0.25, 0.0), (-0.2, 1.1)]
-        .into_iter()
-        .enumerate()
-    {
+    // Stepping stones from the castle gate into the meadow, the Fairy Picnic (left) and Duck Pond (right)
+    let stones = [
+        // Center path from castle gate
+        (0.0, -6.7), (0.35, -5.5), (-0.3, -4.3), (0.25, -3.1), (-0.2, -1.9), (0.2, -0.7),
+        // West branch to Fairy Picnic
+        (-2.0, -4.0), (-3.8, -3.2), (-5.6, -2.0), (-7.4, -0.6), (-9.2, 0.8), (-10.8, 2.1),
+        // East branch to Duck Pond
+        (2.0, -4.0), (3.8, -3.2), (5.6, -2.1), (7.4, -0.9), (9.1, 0.3), (10.5, 1.4),
+    ];
+    for (k, (x, z)) in stones.into_iter().enumerate() {
         commands.spawn((
             Mesh3d(kit.sphere.clone()),
             MeshMaterial3d(kit.m(if k % 2 == 0 { "stone" } else { "blush" })),
-            Transform::from_xyz(x, 0.02, z).with_scale(Vec3::new(0.9, 0.10, 0.75)),
+            Transform::from_xyz(x, 0.02, z).with_scale(Vec3::new(0.95, 0.10, 0.78)),
         ));
     }
+    // Starfish scattered on the warm sandy beach rim
+    for (k, (x, z, rot)) in [
+        (-10.5, 13.8, 0.3),
+        (-3.2, 15.6, 1.1),
+        (5.4, 15.2, 2.2),
+        (14.5, 11.8, 0.7),
+        (-19.5, 6.8, 1.8),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let y = island_height(island_norm_r(x, z)) + 0.06;
+        commands.spawn((
+            Mesh3d(kit.shapes[STAR].clone()),
+            MeshMaterial3d(kit.m(if k % 2 == 0 { "coral" } else { "orange" })),
+            Transform::from_xyz(x, y, z)
+                .with_rotation(Quat::from_rotation_x(-PI / 2.0) * Quat::from_rotation_z(rot))
+                .with_scale(Vec3::splat(0.55)),
+        ));
+    }
+}
+
+/// Sparkling duck pond with smooth stepping stones, lily pads and pink lotus blooms.
+pub fn spawn_pond(commands: &mut Commands, kit: &Kit, at: Vec3, radius: f32) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Water surface
+            part(p, &kit.cylinder, kit.m("pond"), [0.0, 0.03, 0.0], [radius * 2.0, 0.06, radius * 2.0]);
+            // Cute pastel pebbles around the rim
+            let stones = 24;
+            for k in 0..stones {
+                let a = k as f32 / stones as f32 * TAU;
+                let r = radius + 0.15;
+                let mat = if k % 3 == 0 { "blush" } else { "stone" };
+                let s = 0.72 + (k % 3) as f32 * 0.14;
+                part(p, &kit.sphere, kit.m(mat), [a.cos() * r, 0.08, a.sin() * r], [s, 0.34, s * 0.85]);
+            }
+            // Lily pads + tiny pink lotus flowers
+            for (lx, lz, ls, lotus) in [
+                (-1.7, -1.4, 1.05, true),
+                (1.9, -1.1, 0.90, false),
+                (-1.9, 1.4, 0.95, false),
+                (1.6, 1.7, 1.10, true),
+            ] {
+                part(p, &kit.cylinder, kit.m("leaf"), [lx, 0.08, lz], [ls, 0.05, ls]);
+                if lotus {
+                    for k in 0..5 {
+                        let a = k as f32 / 5.0 * TAU;
+                        part(p, &kit.sphere, kit.m("pink"), [lx + a.cos() * 0.18, 0.18, lz + a.sin() * 0.18], [0.22, 0.18, 0.22]);
+                    }
+                    part(p, &kit.sphere, kit.m("gold"), [lx, 0.22, lz], [0.16, 0.14, 0.16]);
+                }
+            }
+        })
+        .id()
+}
+
+/// A plump yellow duckling facing +Z.
+pub fn spawn_duck(commands: &mut Commands, kit: &Kit, at: Vec3) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Body & tail tuft
+            part(p, &kit.sphere, kit.m("butter"), [0.0, 0.34, 0.0], [0.68, 0.52, 0.86]);
+            tilted(p, &kit.cone, kit.m("butter"), [0.0, 0.52, -0.42], Quat::from_rotation_x(-0.8), [0.26, 0.30, 0.26]);
+            // Little wings on each side
+            for sx in [-0.34, 0.34] {
+                tilted(p, &kit.sphere, kit.m("butter"), [sx, 0.36, -0.02], Quat::from_rotation_z(sx.signum() * -0.25), [0.16, 0.28, 0.50]);
+            }
+            // Head, beak & eyes
+            part(p, &kit.sphere, kit.m("butter"), [0.0, 0.72, 0.32], [0.48, 0.46, 0.48]);
+            part(p, &kit.sphere, kit.m("orange"), [0.0, 0.66, 0.58], [0.28, 0.14, 0.30]);
+            for ex in [-0.15, 0.15] {
+                part(p, &kit.sphere, kit.m("black"), [ex, 0.78, 0.48], [0.08, 0.09, 0.08]);
+                part(p, &kit.sphere, kit.m("blush"), [ex * 1.25, 0.70, 0.46], [0.09, 0.06, 0.06]);
+            }
+        })
+        .id()
+}
+
+/// A fluffy pastel bunny facing +Z.
+pub fn spawn_bunny(commands: &mut Commands, kit: &Kit, at: Vec3, coat: &str) -> Entity {
+    let body = kit.m(coat);
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Plump round body & cotton tail
+            part(p, &kit.sphere, body.clone(), [0.0, 0.48, 0.0], [0.76, 0.72, 0.88]);
+            part(p, &kit.sphere, kit.m("white"), [0.0, 0.40, -0.46], [0.34, 0.34, 0.34]);
+            // Little paws
+            for (px, pz) in [(-0.22, 0.30), (0.22, 0.30), (-0.26, -0.18), (0.26, -0.18)] {
+                part(p, &kit.sphere, body.clone(), [px, 0.12, pz], [0.24, 0.18, 0.30]);
+            }
+            // Round head, cute pink nose, cheeks & eyes
+            part(p, &kit.sphere, body.clone(), [0.0, 0.92, 0.28], [0.62, 0.58, 0.60]);
+            part(p, &kit.sphere, kit.m("pink"), [0.0, 0.88, 0.58], [0.13, 0.10, 0.10]);
+            for ex in [-0.17, 0.17] {
+                part(p, &kit.sphere, kit.m("black"), [ex, 0.98, 0.51], [0.09, 0.10, 0.08]);
+                part(p, &kit.sphere, kit.m("blush"), [ex * 1.4, 0.88, 0.49], [0.12, 0.08, 0.06]);
+                // Long bunny ears with pink inner ear
+                tilted(p, &kit.sphere, body.clone(), [ex * 1.05, 1.46, 0.20], Quat::from_rotation_z(-ex.signum() * 0.16), [0.19, 0.68, 0.14]);
+                tilted(p, &kit.sphere, kit.m("blush"), [ex * 1.05, 1.45, 0.25], Quat::from_rotation_z(-ex.signum() * 0.16), [0.10, 0.48, 0.08]);
+            }
+        })
+        .id()
+}
+
+/// A bouncy fairy-tale toadstool mushroom with creamy polka dots.
+pub fn spawn_mushroom(commands: &mut Commands, kit: &Kit, at: Vec3, cap_color: usize) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            part(p, &kit.cylinder, kit.m("cream"), [0.0, 0.55, 0.0], [0.56, 1.10, 0.56]);
+            part(p, &kit.sphere, kit.colors[cap_color % 5].clone(), [0.0, 1.15, 0.0], [1.65, 1.05, 1.65]);
+            part(p, &kit.cylinder, kit.m("cream"), [0.0, 0.92, 0.0], [1.35, 0.14, 1.35]);
+            // Cute polka dots on the cap
+            for (dx, dy, dz, s) in [
+                (0.0, 1.64, 0.0, 0.30),
+                (0.55, 1.38, 0.35, 0.24),
+                (-0.52, 1.40, 0.38, 0.24),
+                (0.45, 1.38, -0.45, 0.22),
+                (-0.48, 1.36, -0.42, 0.22),
+                (0.0, 1.36, 0.65, 0.22),
+            ] {
+                part(p, &kit.sphere, kit.m("white"), [dx, dy, dz], [s, s * 0.7, s]);
+            }
+        })
+        .id()
+}
+
+/// A fluttering pastel butterfly. Returns `(root, left_wing, right_wing)`.
+pub fn spawn_butterfly(commands: &mut Commands, kit: &Kit, at: Vec3, color: usize) -> (Entity, Entity, Entity) {
+    let wing_mat = kit.glow[color % 5].clone();
+    let accent_mat = kit.colors[(color + 2) % 5].clone();
+    let mut left = Entity::PLACEHOLDER;
+    let mut right = Entity::PLACEHOLDER;
+    let root = commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            part(p, &kit.sphere, kit.m("purple"), [0.0, 0.0, 0.0], [0.12, 0.12, 0.42]);
+            left = p
+                .spawn((Transform::IDENTITY, Visibility::default()))
+                .with_children(|w| {
+                    part(w, &kit.sphere, wing_mat.clone(), [-0.30, 0.02, 0.10], [0.56, 0.05, 0.42]);
+                    part(w, &kit.sphere, accent_mat.clone(), [-0.22, 0.02, -0.16], [0.40, 0.05, 0.34]);
+                })
+                .id();
+            right = p
+                .spawn((Transform::IDENTITY, Visibility::default()))
+                .with_children(|w| {
+                    part(w, &kit.sphere, wing_mat.clone(), [0.30, 0.02, 0.10], [0.56, 0.05, 0.42]);
+                    part(w, &kit.sphere, accent_mat.clone(), [0.22, 0.02, -0.16], [0.40, 0.05, 0.34]);
+                })
+                .id();
+        })
+        .id();
+    (root, left, right)
+}
+
+/// A tethered party balloon that can be popped and inflates back! Returns `(root, bulb)`.
+pub fn spawn_balloon(commands: &mut Commands, kit: &Kit, at: Vec3, color: usize) -> (Entity, Entity) {
+    let mut bulb = Entity::PLACEHOLDER;
+    let root = commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Peg & string
+            part(p, &kit.sphere, kit.m("gold"), [0.0, 0.10, 0.0], [0.26, 0.18, 0.26]);
+            part(p, &kit.cylinder, kit.m("white"), [0.0, 1.45, 0.0], [0.04, 2.7, 0.04]);
+            bulb = p
+                .spawn((Transform::from_xyz(0.0, 3.3, 0.0), Visibility::default()))
+                .with_children(|b| {
+                    b.spawn((
+                        Mesh3d(kit.sphere.clone()),
+                        MeshMaterial3d(kit.glow[color % 5].clone()),
+                        Transform::from_scale(Vec3::new(1.35, 1.65, 1.35)),
+                    ));
+                    b.spawn((
+                        Mesh3d(kit.cone.clone()),
+                        MeshMaterial3d(kit.glow[color % 5].clone()),
+                        Transform::from_xyz(0.0, -0.84, 0.0).with_scale(Vec3::new(0.24, 0.22, 0.24)),
+                    ));
+                })
+                .id();
+        })
+        .id();
+    (root, bulb)
+}
+
+/// A giant rainbow pinwheel on a pole. Returns `(root, rotor)`.
+pub fn spawn_pinwheel(commands: &mut Commands, kit: &Kit, at: Vec3) -> (Entity, Entity) {
+    let mut rotor = Entity::PLACEHOLDER;
+    let root = commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            part(p, &kit.cylinder, kit.m("white"), [0.0, 1.6, 0.0], [0.14, 3.2, 0.14]);
+            part(p, &kit.sphere, kit.m("blush"), [0.0, 0.10, 0.0], [0.50, 0.24, 0.50]);
+            rotor = p
+                .spawn((Transform::from_xyz(0.0, 3.1, 0.16), Visibility::default()))
+                .with_children(|r| {
+                    part(r, &kit.sphere, kit.m("gold"), [0.0, 0.0, 0.08], [0.42, 0.42, 0.24]);
+                    for k in 0..6 {
+                        let a = k as f32 / 6.0 * TAU;
+                        tilted(
+                            r,
+                            &kit.sphere,
+                            kit.m(["rb0", "rb1", "rb2", "rb3", "rb4", "rb5"][k]),
+                            [a.cos() * 0.72, a.sin() * 0.72, 0.0],
+                            Quat::from_rotation_z(a + 0.35),
+                            [1.15, 0.52, 0.12],
+                        );
+                    }
+                })
+                .id();
+        })
+        .id();
+    (root, rotor)
+}
+
+/// A fairy tea-party picnic blanket with a two-tier pink strawberry birthday cake & candle.
+pub fn spawn_picnic_cake(commands: &mut Commands, kit: &Kit, at: Vec3) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Checkered pastel picnic blanket
+            part(p, &kit.cube, kit.m("blush"), [0.0, 0.03, 0.0], [4.0, 0.06, 3.2]);
+            for ix in [-1.0, 1.0] {
+                for iz in [-0.8, 0.8] {
+                    part(p, &kit.cube, kit.m("cream"), [ix, 0.04, iz], [1.6, 0.06, 1.2]);
+                }
+            }
+            // Little cupcakes around the blanket
+            for (cx, cz, col) in [(-1.3, 0.9, 0), (1.3, 0.85, 3), (-1.2, -0.9, 2), (1.25, -0.85, 1)] {
+                part(p, &kit.cylinder, kit.m("cream"), [cx, 0.18, cz], [0.36, 0.24, 0.36]);
+                part(p, &kit.sphere, kit.colors[col].clone(), [cx, 0.36, cz], [0.40, 0.26, 0.40]);
+            }
+            // Cake plate & 2-tier strawberry birthday cake
+            part(p, &kit.cylinder, kit.m("white"), [0.0, 0.12, 0.0], [1.9, 0.12, 1.9]);
+            part(p, &kit.cylinder, kit.m("pink"), [0.0, 0.48, 0.0], [1.55, 0.60, 1.55]);
+            part(p, &kit.cylinder, kit.m("cream"), [0.0, 0.98, 0.0], [1.10, 0.46, 1.10]);
+            // Strawberries around top tier
+            for k in 0..6 {
+                let a = k as f32 / 6.0 * TAU;
+                part(p, &kit.sphere, kit.m("red"), [a.cos() * 0.42, 1.26, a.sin() * 0.42], [0.20, 0.22, 0.20]);
+            }
+            // Birthday candle & glowing flame
+            part(p, &kit.cylinder, kit.m("lilac"), [0.0, 1.48, 0.0], [0.12, 0.56, 0.12]);
+            p.spawn((
+                Mesh3d(kit.sphere.clone()),
+                MeshMaterial3d(kit.m("flame")),
+                Transform::from_xyz(0.0, 1.88, 0.0).with_scale(Vec3::new(0.22, 0.34, 0.22)),
+                NotShadowCaster,
+            ));
+        })
+        .id()
+}
+
+/// A cheerful little toy sailboat bobbing on the sea, facing +X.
+pub fn spawn_boat(commands: &mut Commands, kit: &Kit, at: Vec3) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Hull & rim
+            part(p, &kit.sphere, kit.m("wood"), [0.0, 0.32, 0.0], [2.8, 0.85, 1.45]);
+            part(p, &kit.cube, kit.m("cream"), [0.0, 0.62, 0.0], [2.4, 0.22, 1.15]);
+            part(p, &kit.cube, kit.m("coral"), [0.0, 0.44, 0.0], [2.72, 0.14, 1.40]);
+            // Mast & cheerful triangular sail + flag
+            part(p, &kit.cylinder, kit.m("white"), [0.0, 1.75, 0.0], [0.12, 2.6, 0.12]);
+            tilted(p, &kit.cone, kit.m("white"), [0.42, 1.85, 0.0], Quat::from_rotation_z(-0.22), [1.35, 2.0, 0.16]);
+            tilted(p, &kit.cone, kit.m("pink"), [-0.36, 1.72, 0.0], Quat::from_rotation_z(0.22), [0.95, 1.65, 0.14]);
+            part(p, &kit.cube, kit.m("gold"), [0.30, 3.05, 0.0], [0.60, 0.30, 0.06]);
+        })
+        .id()
+}
+
+/// A cosy garden carrot patch: tap it to pop out a carrot for the bunnies!
+pub fn spawn_carrot_patch(commands: &mut Commands, kit: &Kit, at: Vec3) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            // Soft garden soil mound + tiny wooden border pegs
+            part(p, &kit.sphere, kit.m("trunk"), [0.0, 0.06, 0.0], [3.2, 0.32, 2.3]);
+            // Five peeking carrots with leafy green tops
+            for (cx, cz) in [(-0.8, -0.35), (0.0, -0.45), (0.8, -0.30), (-0.45, 0.45), (0.50, 0.42)] {
+                part(p, &kit.sphere, kit.m("orange"), [cx, 0.22, cz], [0.32, 0.32, 0.32]);
+                for leaf in [-0.14, 0.0, 0.14] {
+                    tilted(
+                        p,
+                        &kit.cone,
+                        kit.m("leaf"),
+                        [cx + leaf, 0.50, cz],
+                        Quat::from_rotation_z(-leaf * 2.2),
+                        [0.18, 0.48, 0.18],
+                    );
+                }
+            }
+        })
+        .id()
+}
+
+/// A single bright orange carrot popped out for a bunny to hop over and munch.
+pub fn spawn_carrot(commands: &mut Commands, kit: &Kit, at: Vec3) -> Entity {
+    commands
+        .spawn((Transform::from_translation(at), Visibility::default()))
+        .with_children(|p| {
+            tilted(
+                p,
+                &kit.cone,
+                kit.m("orange"),
+                [0.0, 0.22, 0.0],
+                Quat::from_rotation_z(PI * 0.55),
+                [0.26, 0.72, 0.26],
+            );
+            tilted(
+                p,
+                &kit.cone,
+                kit.m("leaf"),
+                [0.34, 0.34, 0.0],
+                Quat::from_rotation_z(-0.7),
+                [0.22, 0.38, 0.22],
+            );
+        })
+        .id()
 }
 
 /// A unicorn facing +Z. `coat` names the body colour; the mane and tail are rainbow.
@@ -648,9 +1004,9 @@ pub fn spawn_rainbow(commands: &mut Commands, kit: &Kit, meshes: &mut Assets<Mes
         ))
         .with_children(|p| {
             for (k, mat) in kit.rainbow.iter().enumerate() {
-                let outer = 13.0 - k as f32 * 0.55;
+                let outer = 18.5 - k as f32 * 0.65;
                 p.spawn((
-                    Mesh3d(meshes.add(arc_mesh(outer - 0.55, outer))),
+                    Mesh3d(meshes.add(arc_mesh(outer - 0.65, outer))),
                     MeshMaterial3d(mat.clone()),
                     Transform::from_xyz(0.0, 0.0, k as f32 * 0.01),
                     NotShadowCaster,

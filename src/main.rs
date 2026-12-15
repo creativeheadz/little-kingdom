@@ -18,8 +18,20 @@ use std::f32::consts::{PI, TAU};
 use std::path::PathBuf;
 
 // ---------------------------------------------------------------------------------------------
-// Small helpers
+// Small helpers & layout constants
 // ---------------------------------------------------------------------------------------------
+
+const CASTLE_AT: Vec3 = Vec3::new(0.0, 0.0, -10.2);
+const PICNIC_AT: Vec3 = Vec3::new(-13.5, 0.0, 3.2);
+const CARROT_PATCH_AT: Vec3 = Vec3::new(-8.6, 0.0, 6.2);
+
+/// Sizes chosen so a small child can see and hit everything easily.
+const UNICORN_SIZE: f32 = 1.5;
+const FLOWER_SIZE: f32 = 1.85;
+const GEM_SIZE: f32 = 1.3;
+const BUNNY_SIZE: f32 = 1.25;
+const DUCK_SIZE: f32 = 1.25;
+const MUSHROOM_SIZE: f32 = 1.25;
 
 #[derive(Resource)]
 struct Rng(u64);
@@ -37,16 +49,53 @@ impl Rng {
     }
 }
 
-/// A random spot on the meadow that is not inside the castle.
+fn in_castle_footprint(p: Vec3) -> bool {
+    p.z < -6.6 && p.x.abs() < 5.3
+}
+
+fn in_pond_footprint(p: Vec3, pad: f32) -> bool {
+    Vec2::new(p.x - POND_CENTER.x, p.z - POND_CENTER.z).length() < POND_RADIUS + pad
+}
+
+fn in_picnic_footprint(p: Vec3, pad: f32) -> bool {
+    Vec2::new(p.x - PICNIC_AT.x, p.z - PICNIC_AT.z).length() < 2.4 + pad
+}
+
+/// A random spot on the meadow that is clear of the castle, pond and picnic blanket.
 fn meadow_point(rng: &mut Rng) -> Vec3 {
     loop {
         let a = rng.f() * TAU;
-        let r = rng.f().sqrt() * 9.2;
-        let p = Vec3::new(a.cos() * r, 0.0, a.sin() * r);
-        if !(p.z < -3.4 && p.x.abs() < 4.9) {
+        let r = rng.f().sqrt() * 0.90;
+        let p = Vec3::new(a.cos() * r * ISLAND_RX, 0.0, a.sin() * r * ISLAND_RZ);
+        if !in_castle_footprint(p) && !in_pond_footprint(p, 1.3) && !in_picnic_footprint(p, 0.9) {
             return p;
         }
     }
+}
+
+/// Keeps a walking character on the island (including the sunny beach) and out of obstacles.
+fn clamp_walkable(mut goal: Vec3) -> Vec3 {
+    goal.y = 0.0;
+    let nr = island_norm_r(goal.x, goal.z);
+    if nr > 1.04 {
+        goal.x /= nr / 1.04;
+        goal.z /= nr / 1.04;
+    }
+    if goal.z < -6.7 && goal.x.abs() < 5.0 {
+        goal.z = -6.7;
+    }
+    let from_pond = Vec2::new(goal.x - POND_CENTER.x, goal.z - POND_CENTER.z);
+    let min_pond = POND_RADIUS + 0.95;
+    if from_pond.length() < min_pond {
+        let dir = if from_pond.length_squared() < 1e-4 {
+            Vec2::new(-1.0, 0.0)
+        } else {
+            from_pond.normalize()
+        };
+        goal.x = POND_CENTER.x + dir.x * min_pond;
+        goal.z = POND_CENTER.z + dir.y * min_pond;
+    }
+    goal
 }
 
 fn data_dir() -> PathBuf {
@@ -89,11 +138,6 @@ fn assets_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("assets")
 }
 
-/// Sizes chosen so a small child can see and hit everything easily.
-const UNICORN_SIZE: f32 = 1.5;
-const FLOWER_SIZE: f32 = 1.9;
-const GEM_SIZE: f32 = 1.3;
-
 // ---------------------------------------------------------------------------------------------
 // Components and resources
 // ---------------------------------------------------------------------------------------------
@@ -110,6 +154,16 @@ enum TapKind {
     Moon,
     Cloud,
     Gem,
+    Bunny,
+    Duck,
+    Pond,
+    Mushroom,
+    Butterfly,
+    Balloon,
+    Pinwheel,
+    Cake,
+    Boat,
+    CarrotPatch,
 }
 
 /// Something a tap can land on: a generous ball of `radius` centred `lift` above the entity.
@@ -187,6 +241,90 @@ struct Cloud {
 }
 
 #[derive(Component)]
+struct Bunny {
+    target: Vec3,
+    pause: f32,
+    facing: f32,
+    phase: f32,
+    boing: f32,
+    eat_timer: f32,
+    carrot: Option<Entity>,
+    size: f32,
+    sleep_spot: Vec3,
+}
+
+#[derive(Component)]
+struct CarrotPatch {
+    cooldown: f32,
+}
+
+#[derive(Component)]
+struct Carrot {
+    vel: Vec3,
+    landed: bool,
+    claimed: bool,
+    age: f32,
+}
+
+#[derive(Component)]
+struct Duck {
+    angle: f32,
+    radius: f32,
+    base_speed: f32,
+    boost: f32,
+    phase: f32,
+}
+
+#[derive(Component)]
+struct Mushroom {
+    color: usize,
+    boing: f32,
+}
+
+#[derive(Component)]
+struct Butterfly {
+    home: Vec3,
+    color: usize,
+    phase: f32,
+    spiral: f32,
+    left_wing: Entity,
+    right_wing: Entity,
+}
+
+#[derive(Component)]
+struct Balloon {
+    color: usize,
+    bulb: Entity,
+    popped: f32,
+    phase: f32,
+}
+
+#[derive(Component)]
+struct Pinwheel {
+    rotor: Entity,
+    spin: f32,
+    angle: f32,
+}
+
+#[derive(Component)]
+struct Cake {
+    bounce: f32,
+}
+
+#[derive(Component)]
+struct Boat {
+    t: f32,
+    dir: f32,
+    boost: f32,
+}
+
+#[derive(Component)]
+struct Firefly {
+    home: Vec3,
+    phase: f32,
+}
+
+#[derive(Component)]
 struct Gem {
     correct: bool,
     home: Vec3,
@@ -231,6 +369,8 @@ struct Scene {
     sun: Entity,
     moon: Entity,
     castle_at: Vec3,
+    cam_focus: Vec2,
+    cam_goal: Vec2,
     frame: u32,
     esc_held: f32,
     shots: Option<PathBuf>,
@@ -267,10 +407,10 @@ fn burst(commands: &mut Commands, kit: &Kit, rng: &mut Rng, at: Vec3, count: usi
             Burst::Hearts => (kit.shapes[HEART].clone(), kit.m("heart"), rng.range(0.16, 0.26), rng.range(1.6, 2.8), -0.4),
             Burst::Stars => (kit.shapes[STAR].clone(), kit.m("star_lit"), rng.range(0.14, 0.26), rng.range(3.0, 6.0), 6.0),
             Burst::Sparkle(c) => (kit.sphere.clone(), kit.glow[c % 5].clone(), rng.range(0.10, 0.20), rng.range(1.5, 3.5), 4.0),
-            Burst::Drops => (kit.sphere.clone(), kit.m("drop"), rng.range(0.08, 0.13), -6.0, 9.0),
+            Burst::Drops => (kit.sphere.clone(), kit.m("drop"), rng.range(0.08, 0.13), rng.range(1.8, 3.6), 9.5),
         };
-        let spread = if matches!(style, Burst::Drops) { 0.2 } else { 1.6 };
-        let life = if matches!(style, Burst::Drops) { 1.3 } else { rng.range(0.8, 1.5) };
+        let spread = if matches!(style, Burst::Drops) { 1.1 } else { 1.6 };
+        let life = if matches!(style, Burst::Drops) { 1.1 } else { rng.range(0.8, 1.5) };
         commands.spawn((
             Mesh3d(mesh),
             MeshMaterial3d(mat),
@@ -287,6 +427,23 @@ fn burst(commands: &mut Commands, kit: &Kit, rng: &mut Rng, at: Vec3, count: usi
             },
         ));
     }
+}
+
+fn rain_drop(commands: &mut Commands, kit: &Kit, rng: &mut Rng, at: Vec3) {
+    commands.spawn((
+        Mesh3d(kit.sphere.clone()),
+        MeshMaterial3d(kit.m("drop")),
+        Transform::from_translation(at).with_scale(Vec3::splat(rng.range(0.08, 0.13))),
+        NotShadowCaster,
+        Particle {
+            vel: Vec3::new(rng.range(-0.2, 0.2), -6.0, rng.range(-0.2, 0.2)),
+            life: 1.5,
+            max: 1.5,
+            spin: 0.0,
+            gravity: 9.0,
+            size: 0.11,
+        },
+    ));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -334,23 +491,36 @@ fn main() {
         .add_systems(
             Update,
             (
-                gather_taps,
-                react_princess,
-                react_unicorns,
-                react_flowers_and_trees,
-                react_sky_and_castle,
-                react_gems,
-                move_princess,
-                move_unicorns,
-                animate_flowers,
-                fall_apples,
-                drift_clouds,
-                run_wishes,
-                animate_gems,
-                animate_particles,
-                day_night,
-                counter_stars,
-                housekeeping,
+                (
+                    gather_taps,
+                    react_princess,
+                    react_unicorns,
+                    react_flowers_and_trees,
+                    react_animals_and_pond,
+                    react_grove_and_beach,
+                    react_sky_and_castle,
+                    react_gems,
+                )
+                    .chain(),
+                (
+                    move_princess,
+                    move_unicorns,
+                    move_bunnies,
+                    animate_ducks_and_boat,
+                    animate_flowers_and_mushrooms,
+                    animate_butterflies_balloons_pinwheels,
+                    fall_apples,
+                    hop_carrots,
+                    drift_clouds,
+                    run_wishes,
+                    animate_gems,
+                    animate_particles,
+                    update_camera,
+                    day_night,
+                    counter_stars,
+                    housekeeping,
+                )
+                    .chain(),
             )
                 .chain(),
         )
@@ -371,7 +541,7 @@ fn setup(
 
     commands.spawn((
         Camera3d::default(),
-        Transform::from_xyz(0.0, 11.5, 24.5).looking_at(Vec3::new(0.0, 3.2, -2.0), Vec3::Y),
+        Transform::from_xyz(0.0, 12.8, 30.0).looking_at(Vec3::new(0.0, 3.7, -1.5), Vec3::Y),
     ));
     commands.spawn((
         DirectionalLight {
@@ -385,15 +555,101 @@ fn setup(
 
     spawn_island(&mut commands, &kit, &mut meshes);
 
-    let castle_at = Vec3::new(0.0, 0.0, -6.8);
-    let castle = spawn_castle(&mut commands, &kit, castle_at);
-    commands.entity(castle).insert(Tappable { kind: TapKind::Castle, radius: 3.6, lift: 2.6 });
+    let castle = spawn_castle(&mut commands, &kit, CASTLE_AT);
+    commands.entity(castle).insert(Tappable { kind: TapKind::Castle, radius: 3.8, lift: 2.6 });
 
-    // Flowers in all five colours, away from the spot where wishes are made
+    // Sparkling Duck Pond on the east meadow
+    let pond = spawn_pond(&mut commands, &kit, POND_CENTER, POND_RADIUS);
+    commands.entity(pond).insert(Tappable { kind: TapKind::Pond, radius: POND_RADIUS, lift: 0.2 });
+    for (k, (r, spd)) in [(1.15, 0.55), (2.05, -0.42), (2.75, 0.34)].into_iter().enumerate() {
+        let a = k as f32 * 2.1;
+        let at = POND_CENTER + Vec3::new(a.cos() * r, 0.04, a.sin() * r);
+        let d = spawn_duck(&mut commands, &kit, at);
+        commands.entity(d).insert((
+            Transform::from_translation(at).with_scale(Vec3::splat(DUCK_SIZE)),
+            Duck { angle: a, radius: r, base_speed: spd, boost: 0.0, phase: k as f32 * 2.0 },
+            Tappable { kind: TapKind::Duck, radius: 1.25, lift: 0.6 },
+        ));
+    }
+
+    // Fairy Tea Picnic & Birthday Cake on the west meadow
+    let cake = spawn_picnic_cake(&mut commands, &kit, PICNIC_AT);
+    commands.entity(cake).insert((
+        Cake { bounce: 0.0 },
+        Tappable { kind: TapKind::Cake, radius: 2.2, lift: 1.0 },
+    ));
+
+    // Cosy Carrot Patch — tap it to pop out carrots for the bunnies!
+    let patch = spawn_carrot_patch(&mut commands, &kit, CARROT_PATCH_AT);
+    commands.entity(patch).insert((
+        CarrotPatch { cooldown: 0.0 },
+        Tappable { kind: TapKind::CarrotPatch, radius: 2.0, lift: 0.6 },
+    ));
+
+    // Bouncy polka-dot mushrooms in the Fairy Grove
+    for (k, at) in [
+        Vec3::new(-17.2, 0.0, -0.6),
+        Vec3::new(-18.6, 0.0, 3.6),
+        Vec3::new(-16.2, 0.0, 7.6),
+        Vec3::new(-10.8, 0.0, 7.8),
+        Vec3::new(-14.6, 0.0, -4.4),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let color = [0, 1, 3, 2, 0][k];
+        let m = spawn_mushroom(&mut commands, &kit, at, color);
+        commands.entity(m).insert((
+            Transform::from_translation(at).with_scale(Vec3::splat(MUSHROOM_SIZE)),
+            Mushroom { color, boing: 0.0 },
+            Tappable { kind: TapKind::Mushroom, radius: 1.45, lift: 1.2 },
+        ));
+    }
+
+    // Giant rainbow pinwheels
+    for at in [Vec3::new(-9.5, 0.0, -1.6), Vec3::new(8.8, 0.0, -1.5), Vec3::new(19.0, 0.0, 4.8)] {
+        let (root, rotor) = spawn_pinwheel(&mut commands, &kit, at);
+        commands.entity(root).insert((
+            Pinwheel { rotor, spin: 1.3, angle: rng.range(0.0, TAU) },
+            Tappable { kind: TapKind::Pinwheel, radius: 1.6, lift: 3.0 },
+        ));
+    }
+
+    // Tethered party balloons to pop again and again
+    for (k, at) in [
+        Vec3::new(-11.2, 0.0, 5.2),
+        Vec3::new(-15.4, 0.0, 1.4),
+        Vec3::new(-5.8, 0.0, -7.2),
+        Vec3::new(5.8, 0.0, -7.2),
+        Vec3::new(10.0, 0.0, 5.6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let color = k % 5;
+        let (root, bulb) = spawn_balloon(&mut commands, &kit, at, color);
+        commands.entity(root).insert((
+            Balloon { color, bulb, popped: 0.0, phase: k as f32 * 1.4 },
+            Tappable { kind: TapKind::Balloon, radius: 1.5, lift: 3.3 },
+        ));
+    }
+
+    // Little wooden sailboat cruising across the sparkling sea behind the island
+    let boat_start = Vec3::new(-14.0, -0.35, -20.5);
+    let boat = spawn_boat(&mut commands, &kit, boat_start);
+    commands.entity(boat).insert((
+        Transform::from_translation(boat_start).with_scale(Vec3::splat(1.65)),
+        Boat { t: -0.58, dir: 1.0, boost: 0.0 },
+        Tappable { kind: TapKind::Boat, radius: 3.4, lift: 2.2 },
+    ));
+
+    // Flowers in all five colours spread across the bigger kingdom, away from the central wish spot
     let mut placed = 0;
-    while placed < 16 {
+    let mut guard = 0;
+    while placed < 28 && guard < 1200 {
+        guard += 1;
         let p = meadow_point(&mut rng);
-        if p.z < -2.0 || (p.x.abs() < 4.6 && p.z > 1.2 && p.z < 8.0) {
+        if (p.x.abs() < 4.5 && p.z > 0.5 && p.z < 8.5) || p.z < -5.8 {
             continue;
         }
         let color = placed % 5;
@@ -406,75 +662,140 @@ fn setup(
         placed += 1;
     }
 
-    for at in [Vec3::new(-8.2, 0.0, -2.6), Vec3::new(8.4, 0.0, -2.0)] {
+    // Four lush apple trees around the meadow
+    for at in [
+        Vec3::new(-9.6, 0.0, -6.2),
+        Vec3::new(9.8, 0.0, -6.0),
+        Vec3::new(-16.5, 0.0, -6.4),
+        Vec3::new(17.8, 0.0, -4.6),
+    ] {
         let e = spawn_apple_tree(&mut commands, &kit, at);
         commands.entity(e).insert((
             AppleTree { cooldown: 0.0 },
-            Tappable { kind: TapKind::Tree, radius: 1.9, lift: 2.2 },
+            Tappable { kind: TapKind::Tree, radius: 2.0, lift: 2.2 },
         ));
     }
 
-    for (k, at) in [Vec3::new(-8.0, 12.6, -7.0), Vec3::new(5.0, 13.5, -9.0), Vec3::new(12.5, 12.4, -6.0)]
-        .into_iter()
-        .enumerate()
+    // Fluttering pastel butterflies drifting over the island
+    for k in 0..6 {
+        let home = Vec3::new(-14.0 + k as f32 * 5.6, 2.3 + (k % 2) as f32 * 0.6, rng.range(-3.5, 7.5));
+        let color = k % 5;
+        let (root, left_wing, right_wing) = spawn_butterfly(&mut commands, &kit, home, color);
+        commands.entity(root).insert((
+            Butterfly { home, color, phase: k as f32 * 1.1, spiral: 0.0, left_wing, right_wing },
+            Tappable { kind: TapKind::Butterfly, radius: 1.35, lift: 0.0 },
+        ));
+    }
+
+    // Five fluffy clouds drifting across the wide sky
+    for (k, at) in [
+        Vec3::new(-24.0, 14.8, -8.5),
+        Vec3::new(-10.0, 15.2, -7.5),
+        Vec3::new(4.0, 15.5, -9.5),
+        Vec3::new(16.0, 14.9, -7.0),
+        Vec3::new(28.0, 15.1, -8.5),
+    ]
+    .into_iter()
+    .enumerate()
     {
         let e = spawn_cloud(&mut commands, &kit, at);
         commands.entity(e).insert((
-            Cloud { rain: 0.0, drip: 0.0, speed: 0.25 + k as f32 * 0.08 },
-            Tappable { kind: TapKind::Cloud, radius: 2.4, lift: 0.0 },
+            Cloud { rain: 0.0, drip: 0.0, speed: 0.25 + k as f32 * 0.06 },
+            Tappable { kind: TapKind::Cloud, radius: 2.5, lift: 0.0 },
         ));
     }
 
-    let sun = spawn_sun(&mut commands, &kit, Vec3::new(-14.0, 13.0, -17.0));
-    commands.entity(sun).insert(Tappable { kind: TapKind::Sun, radius: 2.8, lift: 0.0 });
-    let moon = spawn_moon(&mut commands, &kit, Vec3::new(14.0, -12.0, -17.0));
-    commands.entity(moon).insert(Tappable { kind: TapKind::Moon, radius: 2.8, lift: 0.0 });
+    let sun = spawn_sun(&mut commands, &kit, Vec3::new(-16.5, 15.2, -17.0));
+    commands.entity(sun).insert(Tappable { kind: TapKind::Sun, radius: 3.0, lift: 0.0 });
+    let moon = spawn_moon(&mut commands, &kit, Vec3::new(16.5, -12.0, -17.0));
+    commands.entity(moon).insert(Tappable { kind: TapKind::Moon, radius: 3.0, lift: 0.0 });
 
-    for _ in 0..40 {
-        let at = Vec3::new(rng.range(-30.0, 30.0), rng.range(12.2, 15.4), -21.0);
+    // Twinkling night stars across the wider horizon
+    for _ in 0..64 {
+        let at = Vec3::new(rng.range(-48.0, 48.0), rng.range(13.8, 17.8), -22.0);
         commands.spawn((
             Mesh3d(kit.sphere.clone()),
             MeshMaterial3d(kit.m("star_lit")),
             Transform::from_translation(at).with_scale(Vec3::ZERO),
             NotShadowCaster,
-            NightStar(rng.range(0.14, 0.30)),
+            NightStar(rng.range(0.16, 0.34)),
         ));
     }
 
-    // Five counting stars above the castle
+    // Warm nighttime fireflies hovering softly over the meadow and pond
+    for k in 0..18 {
+        let home = meadow_point(&mut rng) + Vec3::Y * rng.range(0.8, 2.6);
+        commands.spawn((
+            Mesh3d(kit.sphere.clone()),
+            MeshMaterial3d(kit.m("firefly")),
+            Transform::from_translation(home).with_scale(Vec3::ZERO),
+            NotShadowCaster,
+            Firefly { home, phase: k as f32 * 0.9 },
+        ));
+    }
+
+    // Five counting stars above the castle (gliding gently with camera X)
     for i in 0..5u32 {
         commands.spawn((
             Mesh3d(kit.shapes[STAR].clone()),
             MeshMaterial3d(kit.m("star_dim")),
-            // In front of the clouds, so a passing cloud never hides the count
-            Transform::from_xyz(-4.2 + i as f32 * 2.1, 12.7, -4.5).with_scale(Vec3::splat(0.8)),
+            Transform::from_xyz(-4.4 + i as f32 * 2.2, 14.6, -4.5).with_scale(Vec3::splat(0.85)),
             NotShadowCaster,
             CounterStar(i),
         ));
     }
 
-    let rainbow = spawn_rainbow(&mut commands, &kit, &mut meshes, Vec3::new(0.0, -0.6, -12.0));
+    let rainbow = spawn_rainbow(&mut commands, &kit, &mut meshes, Vec3::new(0.0, -0.6, -15.5));
 
-    for (k, coat) in ["white", "blush", "lilac", "mint"].into_iter().enumerate() {
+    // Five unicorns with rainbow manes
+    for (k, coat) in ["white", "blush", "lilac", "mint", "peach"].into_iter().enumerate() {
         let at = meadow_point(&mut rng);
         let e = spawn_unicorn(&mut commands, &kit, at, coat);
         commands.entity(e).insert((
             Unicorn {
                 mode: UMode::Graze,
-                timer: 1.0 + k as f32,
+                timer: 1.0 + k as f32 * 0.8,
                 target: at,
-                speed: 1.8,
+                speed: 2.0,
                 facing: rng.range(0.0, TAU),
                 phase: k as f32 * 1.7,
                 apple: None,
                 wishing: false,
-                sleep_spot: Vec3::new(-6.6 + k as f32 * 1.5, 0.0, -4.6 + (k % 2) as f32 * 1.3),
+                sleep_spot: Vec3::new(-7.4 + k as f32 * 1.7, 0.0, -7.8 + (k % 2) as f32 * 1.4),
             },
             Tappable { kind: TapKind::Unicorn, radius: 2.1, lift: 1.9 },
         ));
     }
 
-    let p_at = Vec3::new(2.6, 0.0, 0.6);
+    // Four fluffy pastel bunnies (including a tiny snowy baby bunny!) hopping around the meadow
+    for (k, (coat, size, at, sleep_spot)) in [
+        ("cream", BUNNY_SIZE, Vec3::new(-9.0, 0.0, 4.5), Vec3::new(-15.8, 0.0, 1.0)),
+        ("peach", BUNNY_SIZE, Vec3::new(-4.5, 0.0, 6.2), Vec3::new(-16.8, 0.0, 2.2)),
+        ("lilac", BUNNY_SIZE, Vec3::new(7.4, 0.0, 4.6), Vec3::new(-14.8, 0.0, 5.4)),
+        ("white", BUNNY_SIZE * 0.74, Vec3::new(-6.6, 0.0, 4.2), Vec3::new(-15.9, 0.0, 2.1)),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let b = spawn_bunny(&mut commands, &kit, at, coat);
+        commands.entity(b).insert((
+            Transform::from_translation(at).with_scale(Vec3::splat(size)),
+            Bunny {
+                target: at,
+                pause: 0.8 + k as f32 * 0.7,
+                facing: rng.range(0.0, TAU),
+                phase: k as f32 * 2.1,
+                boing: 0.0,
+                eat_timer: 0.0,
+                carrot: None,
+                size,
+                sleep_spot,
+            },
+            Tappable { kind: TapKind::Bunny, radius: 1.4, lift: 0.9 },
+        ));
+    }
+
+    let p_at = Vec3::new(2.4, 0.0, 1.2);
     let princess = spawn_princess(&mut commands, &kit, p_at);
     commands.entity(princess).insert((
         Transform::from_translation(p_at).with_scale(Vec3::splat(1.5)),
@@ -484,7 +805,7 @@ fn setup(
 
     let done = load_progress();
     for i in 0..(done / 5).min(14) {
-        spawn_trophy(&mut commands, &kit, castle_at, i);
+        spawn_trophy(&mut commands, &kit, CASTLE_AT, i);
     }
 
     commands.insert_resource(Wishes {
@@ -502,7 +823,9 @@ fn setup(
         rainbow,
         sun,
         moon,
-        castle_at,
+        castle_at: CASTLE_AT,
+        cam_focus: Vec2::ZERO,
+        cam_goal: Vec2::ZERO,
         frame: 0,
         esc_held: 0.0,
         shots: shots.0.clone(),
@@ -565,8 +888,12 @@ fn gather_taps(
                 continue;
             }
             let miss = (ray.origin + dir * along - centre).length();
-            // Gems win over anything behind them, so a wish is never blocked by scenery.
-            let rank = if tappable.kind == TapKind::Gem { along - 100.0 } else { along };
+            // Gems always win over scenery; ducks win over the pond underneath them.
+            let rank = match tappable.kind {
+                TapKind::Gem => along - 100.0,
+                TapKind::Pond => along + 4.0,
+                _ => along,
+            };
             if miss <= tappable.radius && best.map_or(true, |(b, ..)| rank < b) {
                 best = Some((rank, entity, tappable.kind, centre));
             }
@@ -579,7 +906,7 @@ fn gather_taps(
                 }
                 let t = -ray.origin.y / dir.y;
                 let point = ray.origin + dir * t;
-                if t <= 0.0 || point.length() > MEADOW_RADIUS + 0.6 {
+                if t <= 0.0 || island_norm_r(point.x, point.z) > 1.22 {
                     continue;
                 }
                 Tap { kind: TapKind::Ground, entity: None, point }
@@ -596,7 +923,7 @@ fn gather_taps(
 fn react_princess(
     taps: Res<Taps>,
     mut princess: Query<(Entity, &Transform, &mut Princess)>,
-    scene: Res<Scene>,
+    mut scene: ResMut<Scene>,
     mut commands: Commands,
     kit: Res<Kit>,
     audio: Res<Audio>,
@@ -608,19 +935,33 @@ fn react_princess(
     for tap in &taps.0 {
         match tap.kind {
             TapKind::Ground if !scene.night => {
-                let mut goal = Vec3::new(tap.point.x, 0.0, tap.point.z);
-                if goal.length() > 10.4 {
-                    goal = goal.normalize() * 10.4;
-                }
-                if goal.z < -3.6 && goal.x.abs() < 4.6 {
-                    goal.z = -3.6;
-                }
+                let goal = clamp_walkable(tap.point);
                 p.target = Some(goal);
+                scene.cam_goal = Vec2::new(
+                    (goal.x * 0.68).clamp(-10.5, 10.5),
+                    (goal.z * 0.28).clamp(-2.0, 3.8),
+                );
             }
             TapKind::Princess if tap.entity == Some(entity) => {
                 p.twirl = 1.0;
                 audio.play(Sfx::Sparkle);
                 burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 3.3, 6, Burst::Hearts);
+            }
+            // Tapping a toy on the left/right side gently glides the camera toward that cosy corner
+            TapKind::Duck
+            | TapKind::Pond
+            | TapKind::Mushroom
+            | TapKind::Cake
+            | TapKind::Balloon
+            | TapKind::Pinwheel
+            | TapKind::Bunny
+            | TapKind::Tree
+            | TapKind::Boat
+            | TapKind::CarrotPatch => {
+                let target_x = (tap.point.x * 0.65).clamp(-10.5, 10.5);
+                if (target_x - scene.cam_goal.x).abs() > 2.2 {
+                    scene.cam_goal.x = scene.cam_goal.x * 0.35 + target_x * 0.65;
+                }
             }
             _ => {}
         }
@@ -676,11 +1017,11 @@ fn react_flowers_and_trees(
             }
         } else if tap.kind == TapKind::Tree {
             if let Ok((tf, mut tree)) = trees.get_mut(entity) {
-                if tree.cooldown > 0.0 || apples.iter().count() >= 6 {
+                if tree.cooldown > 0.0 || apples.iter().count() >= 8 {
                     audio.play_gain(Sfx::Boop, 0.5);
                     continue;
                 }
-                tree.cooldown = 0.6;
+                tree.cooldown = 0.55;
                 audio.play(Sfx::Pop);
                 let at = tf.translation + Vec3::new(rng.range(-1.0, 1.0), 2.4, rng.range(0.9, 1.6));
                 commands.spawn((
@@ -690,6 +1031,152 @@ fn react_flowers_and_trees(
                     Apple { fall_speed: 0.0, landed: false, claimed: false, age: 0.0 },
                 ));
             }
+        }
+    }
+}
+
+fn react_animals_and_pond(
+    taps: Res<Taps>,
+    mut bunnies: Query<(&Transform, &mut Bunny)>,
+    mut ducks: Query<(&Transform, &mut Duck)>,
+    mut butterflies: Query<(&Transform, &mut Butterfly)>,
+    mut boats: Query<(&Transform, &mut Boat)>,
+    mut patches: Query<(&Transform, &mut CarrotPatch)>,
+    carrots: Query<&Carrot>,
+    mut commands: Commands,
+    kit: Res<Kit>,
+    audio: Res<Audio>,
+    mut rng: ResMut<Rng>,
+) {
+    for tap in &taps.0 {
+        match tap.kind {
+            TapKind::Bunny => {
+                if let Some((tf, mut b)) = tap.entity.and_then(|e| bunnies.get_mut(e).ok()) {
+                    b.boing = 1.0;
+                    audio.play(Sfx::Squeak);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 1.8, 5, Burst::Hearts);
+                }
+            }
+            TapKind::Duck => {
+                if let Some((tf, mut d)) = tap.entity.and_then(|e| ducks.get_mut(e).ok()) {
+                    d.boost = 1.0;
+                    audio.play(Sfx::Quack);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 0.6, 8, Burst::Drops);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 1.0, 4, Burst::Sparkle(2));
+                }
+            }
+            TapKind::Pond => {
+                audio.play(Sfx::Splash);
+                audio.play_gain(Sfx::Quack, 0.75);
+                burst(&mut commands, &kit, &mut rng, tap.point + Vec3::Y * 0.3, 12, Burst::Drops);
+                for (tf, mut d) in &mut ducks {
+                    d.boost = 0.85;
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 0.6, 4, Burst::Drops);
+                }
+            }
+            TapKind::Butterfly => {
+                if let Some((tf, mut bf)) = tap.entity.and_then(|e| butterflies.get_mut(e).ok()) {
+                    bf.spiral = 1.0;
+                    audio.play(Sfx::Flutter);
+                    burst(&mut commands, &kit, &mut rng, tf.translation, 7, Burst::Sparkle(bf.color));
+                }
+            }
+            TapKind::Boat => {
+                if let Some((tf, mut boat)) = tap.entity.and_then(|e| boats.get_mut(e).ok()) {
+                    boat.boost = 1.0;
+                    audio.play(Sfx::Toot);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 2.8, 8, Burst::Stars);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 0.5, 8, Burst::Drops);
+                }
+            }
+            TapKind::CarrotPatch => {
+                if let Some((tf, mut patch)) = tap.entity.and_then(|e| patches.get_mut(e).ok()) {
+                    if patch.cooldown > 0.0 || carrots.iter().count() >= 6 {
+                        audio.play_gain(Sfx::Boop, 0.5);
+                        continue;
+                    }
+                    patch.cooldown = 0.5;
+                    audio.play(Sfx::Pop);
+                    let start = tf.translation + Vec3::new(rng.range(-0.6, 0.6), 0.5, rng.range(-0.4, 0.4));
+                    let a = rng.range(0.0, TAU);
+                    let c = spawn_carrot(&mut commands, &kit, start);
+                    commands.entity(c).insert(Carrot {
+                        vel: Vec3::new(a.cos() * 2.4, 5.2, a.sin() * 2.4),
+                        landed: false,
+                        claimed: false,
+                        age: 0.0,
+                    });
+                    burst(&mut commands, &kit, &mut rng, start + Vec3::Y * 0.4, 5, Burst::Sparkle(2));
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn react_grove_and_beach(
+    taps: Res<Taps>,
+    mut mushrooms: Query<(&Transform, &mut Mushroom)>,
+    mut balloons: Query<(&Transform, &mut Balloon)>,
+    mut pinwheels: Query<(&Transform, &mut Pinwheel)>,
+    mut cakes: Query<(&Transform, &mut Cake)>,
+    mut bunnies: Query<(&Transform, &mut Bunny)>,
+    mut unicorns: Query<(&Transform, &mut Unicorn)>,
+    mut commands: Commands,
+    kit: Res<Kit>,
+    audio: Res<Audio>,
+    mut rng: ResMut<Rng>,
+) {
+    for tap in &taps.0 {
+        match tap.kind {
+            TapKind::Mushroom => {
+                if let Some((tf, mut m)) = tap.entity.and_then(|e| mushrooms.get_mut(e).ok()) {
+                    m.boing = 1.0;
+                    audio.play(Sfx::Boing);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 2.0, 8, Burst::Sparkle(m.color));
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 2.2, 4, Burst::Stars);
+                }
+            }
+            TapKind::Balloon => {
+                if let Some((tf, mut bal)) = tap.entity.and_then(|e| balloons.get_mut(e).ok()) {
+                    if bal.popped <= 0.0 {
+                        bal.popped = 4.5;
+                        audio.play(Sfx::Pop);
+                        let pop_at = tf.translation + Vec3::Y * 3.3;
+                        burst(&mut commands, &kit, &mut rng, pop_at, 12, Burst::Sparkle(bal.color));
+                        burst(&mut commands, &kit, &mut rng, pop_at, 6, Burst::Stars);
+                    }
+                }
+            }
+            TapKind::Pinwheel => {
+                if let Some((tf, mut pw)) = tap.entity.and_then(|e| pinwheels.get_mut(e).ok()) {
+                    pw.spin = 18.0;
+                    audio.play(Sfx::Whoosh);
+                    let c = rng.pick(5);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 3.2, 9, Burst::Sparkle(c));
+                }
+            }
+            TapKind::Cake => {
+                if let Some((tf, mut cake)) = tap.entity.and_then(|e| cakes.get_mut(e).ok()) {
+                    cake.bounce = 1.0;
+                    audio.play(Sfx::Sparkle);
+                    audio.play_gain(Sfx::Pop, 0.7);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 2.1, 10, Burst::Stars);
+                    burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 1.9, 6, Burst::Hearts);
+                    for (btf, mut b) in &mut bunnies {
+                        if btf.translation.distance(tf.translation) < 10.0 {
+                            b.boing = 0.9;
+                        }
+                    }
+                    for (utf, mut u) in &mut unicorns {
+                        if utf.translation.distance(tf.translation) < 12.0 && u.mode != UMode::Wish && u.mode != UMode::Sleep && !u.wishing {
+                            u.mode = UMode::Dance;
+                            u.timer = 1.3;
+                        }
+                    }
+                }
+            }
+            _ => {}
         }
     }
 }
@@ -730,7 +1217,7 @@ fn react_sky_and_castle(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Characters
+// Characters & animations
 // ---------------------------------------------------------------------------------------------
 
 fn turn_towards(current: f32, wanted: f32, amount: f32) -> f32 {
@@ -750,7 +1237,7 @@ fn move_princess(time: Res<Time>, scene: Res<Scene>, mut q: Query<(&mut Transfor
         return;
     };
     if scene.night {
-        p.target = Some(scene.castle_at + Vec3::new(0.0, 0.0, 2.3));
+        p.target = Some(scene.castle_at + Vec3::new(0.0, 0.0, 2.5));
     }
     let mut walking = false;
     if let Some(goal) = p.target {
@@ -760,7 +1247,7 @@ fn move_princess(time: Res<Time>, scene: Res<Scene>, mut q: Query<(&mut Transfor
             p.target = None;
         } else {
             walking = true;
-            let step = (3.4 * dt).min(dist);
+            let step = (4.4 * dt).min(dist);
             tf.translation += flat / dist * step;
             p.facing = turn_towards(p.facing, flat.x.atan2(flat.z), dt * 9.0);
         }
@@ -770,7 +1257,7 @@ fn move_princess(time: Res<Time>, scene: Res<Scene>, mut q: Query<(&mut Transfor
     }
     p.twirl = (p.twirl - dt * 0.9).max(0.0);
     let spin = p.twirl * TAU * 2.0;
-    tf.translation.y = if walking { (now * 9.0).sin().abs() * 0.10 } else { 0.0 } + (p.twirl * PI).sin() * 0.5;
+    tf.translation.y = if walking { (now * 10.0).sin().abs() * 0.12 } else { 0.0 } + (p.twirl * PI).sin() * 0.5;
     tf.rotation = Quat::from_rotation_y(p.facing + spin);
 }
 
@@ -787,13 +1274,12 @@ fn move_unicorns(
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
     for (mut tf, mut u) in &mut unicorns {
-        // Bedtime overrides everything except a wish in progress being cleared elsewhere.
         if scene.night {
             let flat = Vec3::new(u.sleep_spot.x - tf.translation.x, 0.0, u.sleep_spot.z - tf.translation.z);
             if flat.length() > 0.3 {
                 u.mode = UMode::Walk;
                 u.target = u.sleep_spot;
-                u.speed = 3.0;
+                u.speed = 3.5;
                 u.apple = None;
             } else if u.mode != UMode::Sleep {
                 u.mode = UMode::Sleep;
@@ -810,12 +1296,11 @@ fn move_unicorns(
                 u.timer -= dt;
                 if u.timer <= 0.0 {
                     u.target = meadow_point(&mut rng);
-                    u.speed = 1.8;
+                    u.speed = 2.0;
                     u.mode = UMode::Walk;
                 }
             }
             UMode::Walk => {
-                // An apple that has vanished is no longer worth the trip.
                 if let Some(apple) = u.apple {
                     match apples.get(apple) {
                         Ok(at) => u.target = Vec3::new(at.translation.x, 0.0, at.translation.z - 1.4),
@@ -877,7 +1362,176 @@ fn move_unicorns(
     }
 }
 
-fn animate_flowers(time: Res<Time>, mut flowers: Query<(&mut Transform, &mut Flower)>) {
+fn move_bunnies(
+    time: Res<Time>,
+    scene: Res<Scene>,
+    mut bunnies: Query<(&mut Transform, &mut Bunny), Without<Carrot>>,
+    carrots: Query<&Transform, With<Carrot>>,
+    mut commands: Commands,
+    kit: Res<Kit>,
+    audio: Res<Audio>,
+    mut rng: ResMut<Rng>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let now = time.elapsed_secs();
+    for (mut tf, mut b) in &mut bunnies {
+        b.boing = (b.boing - dt * 1.4).max(0.0);
+        b.eat_timer = (b.eat_timer - dt).max(0.0);
+        let mut hop = 0.0;
+        let mut sleeping = false;
+        if scene.night {
+            b.carrot = None;
+            b.target = b.sleep_spot;
+        } else if let Some(carrot) = b.carrot {
+            match carrots.get(carrot) {
+                Ok(at) => b.target = Vec3::new(at.translation.x, 0.0, at.translation.z),
+                Err(_) => b.carrot = None,
+            }
+        }
+        let flat = Vec3::new(b.target.x - tf.translation.x, 0.0, b.target.z - tf.translation.z);
+        let dist = flat.length();
+        if b.eat_timer > 0.0 && !scene.night {
+            hop = (b.eat_timer * 14.0).sin().abs() * 0.14;
+        } else if dist > 0.45 {
+            let speed = if scene.night {
+                3.4
+            } else if b.carrot.is_some() {
+                4.2
+            } else {
+                2.5
+            };
+            let step = (speed * dt).min(dist);
+            tf.translation += flat / dist * step;
+            b.facing = turn_towards(b.facing, flat.x.atan2(flat.z), dt * 9.0);
+            hop = (now * (8.5 + if b.carrot.is_some() { 3.5 } else { 0.0 }) + b.phase).sin().abs() * 0.36;
+        } else if let Some(carrot) = b.carrot.take() {
+            commands.entity(carrot).try_despawn();
+            audio.play(Sfx::Munch);
+            audio.play_gain(Sfx::Squeak, 0.7);
+            burst(&mut commands, &kit, &mut rng, tf.translation + Vec3::Y * 1.6, 5, Burst::Hearts);
+            b.eat_timer = 1.1;
+            b.boing = 0.6;
+        } else if scene.night {
+            sleeping = true;
+        } else {
+            b.pause -= dt;
+            if b.pause <= 0.0 {
+                b.target = meadow_point(&mut rng);
+                b.pause = rng.range(1.6, 4.2);
+            }
+        }
+        let joy_hop = (b.boing * PI).sin() * 1.35;
+        let spin = b.boing * TAU;
+        tf.translation.y = hop + joy_hop - if sleeping { 0.12 } else { 0.0 };
+        tf.rotation = Quat::from_rotation_y(b.facing + spin);
+        let squash = if b.boing > 0.0 { 1.0 + (b.boing * PI).sin() * 0.16 } else { 1.0 };
+        let sleep_y = if sleeping { 0.78 + (now * 1.6 + b.phase).sin() * 0.03 } else { squash };
+        tf.scale = Vec3::new(b.size, b.size * sleep_y, b.size);
+    }
+}
+
+fn hop_carrots(
+    time: Res<Time>,
+    scene: Res<Scene>,
+    mut patches: Query<&mut CarrotPatch>,
+    mut carrots: Query<(Entity, &mut Transform, &mut Carrot), Without<Bunny>>,
+    mut bunnies: Query<(&Transform, &mut Bunny)>,
+    mut commands: Commands,
+    audio: Res<Audio>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    for mut patch in &mut patches {
+        patch.cooldown = (patch.cooldown - dt).max(0.0);
+    }
+    for (entity, mut tf, mut carrot) in &mut carrots {
+        carrot.age += dt;
+        if !carrot.landed {
+            carrot.vel.y -= 14.0 * dt;
+            tf.translation += carrot.vel * dt;
+            tf.rotate_y(dt * 4.5);
+            if tf.translation.y <= 0.0 {
+                tf.translation = clamp_walkable(tf.translation);
+                carrot.landed = true;
+                audio.play_gain(Sfx::Boop, 0.4);
+            }
+            continue;
+        }
+        if carrot.age > 45.0 {
+            commands.entity(entity).despawn();
+            continue;
+        }
+        let still_wanted = bunnies.iter().any(|(_, b)| b.carrot == Some(entity));
+        if carrot.claimed && still_wanted {
+            continue;
+        }
+        carrot.claimed = false;
+        if scene.night {
+            continue;
+        }
+        let nearest = bunnies
+            .iter_mut()
+            .filter(|(_, b)| b.carrot.is_none() && b.eat_timer <= 0.0)
+            .min_by(|a, b| {
+                let da = a.0.translation.distance_squared(tf.translation);
+                let db = b.0.translation.distance_squared(tf.translation);
+                da.partial_cmp(&db).unwrap()
+            });
+        if let Some((_, mut b)) = nearest {
+            b.carrot = Some(entity);
+            carrot.claimed = true;
+        }
+    }
+}
+
+fn animate_ducks_and_boat(
+    time: Res<Time>,
+    mut ducks: Query<(&mut Transform, &mut Duck), Without<Boat>>,
+    mut boats: Query<(&mut Transform, &mut Boat), Without<Duck>>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let now = time.elapsed_secs();
+    for (mut tf, mut d) in &mut ducks {
+        d.boost = (d.boost - dt * 0.6).max(0.0);
+        let omega = d.base_speed * (1.0 + d.boost * 2.8);
+        d.angle += omega * dt;
+        let x = POND_CENTER.x + d.angle.cos() * d.radius;
+        let z = POND_CENTER.z + d.angle.sin() * d.radius;
+        let tangent = Vec2::new(-d.angle.sin() * omega.signum(), d.angle.cos() * omega.signum());
+        let yaw = tangent.x.atan2(tangent.y);
+        let bob = (now * 3.0 + d.phase).sin() * 0.04 + (d.boost * PI * 3.0).sin().abs() * 0.22;
+        tf.translation = Vec3::new(x, 0.04 + bob, z);
+        tf.rotation = Quat::from_rotation_y(yaw + d.boost * TAU)
+            * Quat::from_rotation_z((now * 4.0 + d.phase).sin() * 0.08);
+    }
+    for (mut tf, mut boat) in &mut boats {
+        boat.boost = (boat.boost - dt * 0.45).max(0.0);
+        let speed = 0.042 * (1.0 + boat.boost * 2.4);
+        boat.t += boat.dir * speed * dt;
+        if boat.t > 1.0 {
+            boat.t = 1.0;
+            boat.dir = -1.0;
+        } else if boat.t < -1.0 {
+            boat.t = -1.0;
+            boat.dir = 1.0;
+        }
+        let x = boat.t * 24.0;
+        let z = -20.5 - (1.0 - boat.t * boat.t) * 2.2;
+        let dz_dx = 2.0 * boat.t * 2.2 / 24.0;
+        let heading = if boat.dir > 0.0 { (-dz_dx).atan2(1.0) } else { (dz_dx).atan2(-1.0) };
+        let bob = (now * 2.2).sin() * 0.12 + (boat.boost * PI * 2.0).sin().abs() * 0.35;
+        tf.translation = Vec3::new(x, -0.35 + bob, z);
+        tf.rotation = Quat::from_rotation_y(heading)
+            * Quat::from_rotation_x((now * 1.9).sin() * 0.07)
+            * Quat::from_rotation_z((now * 2.5).cos() * 0.06);
+    }
+}
+
+fn animate_flowers_and_mushrooms(
+    time: Res<Time>,
+    mut flowers: Query<(&mut Transform, &mut Flower), (Without<Mushroom>, Without<Cake>)>,
+    mut mushrooms: Query<(&mut Transform, &mut Mushroom), (Without<Flower>, Without<Cake>)>,
+    mut cakes: Query<(&mut Transform, &mut Cake), (Without<Flower>, Without<Mushroom>)>,
+) {
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
     for (mut tf, mut f) in &mut flowers {
@@ -886,6 +1540,84 @@ fn animate_flowers(time: Res<Time>, mut flowers: Query<(&mut Transform, &mut Flo
         let sway = (now * 1.3 + tf.translation.x).sin() * 0.06;
         tf.scale = Vec3::new(FLOWER_SIZE - bounce * 0.3, FLOWER_SIZE + bounce, FLOWER_SIZE - bounce * 0.3);
         tf.rotation = Quat::from_rotation_z(sway);
+    }
+    for (mut tf, mut m) in &mut mushrooms {
+        m.boing = (m.boing - dt * 1.3).max(0.0);
+        let spring = (m.boing * PI * 4.0).sin() * m.boing * 0.38;
+        tf.scale = Vec3::new(
+            MUSHROOM_SIZE * (1.0 - spring * 0.45),
+            MUSHROOM_SIZE * (1.0 + spring),
+            MUSHROOM_SIZE * (1.0 - spring * 0.45),
+        );
+    }
+    for (mut tf, mut cake) in &mut cakes {
+        cake.bounce = (cake.bounce - dt * 1.5).max(0.0);
+        let s = 1.0 + (cake.bounce * PI * 3.0).sin() * cake.bounce * 0.14;
+        tf.scale = Vec3::new(1.0 / s.sqrt(), s, 1.0 / s.sqrt());
+    }
+}
+
+fn animate_butterflies_balloons_pinwheels(
+    time: Res<Time>,
+    mut butterflies: Query<(&mut Transform, &mut Butterfly), (Without<Balloon>, Without<Pinwheel>)>,
+    mut balloons: Query<&mut Balloon>,
+    mut pinwheels: Query<&mut Pinwheel>,
+    mut child_tfs: Query<&mut Transform, (Without<Butterfly>, Without<Balloon>, Without<Pinwheel>)>,
+    audio: Res<Audio>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    let now = time.elapsed_secs();
+
+    for (mut tf, mut bf) in &mut butterflies {
+        bf.spiral = (bf.spiral - dt * 0.7).max(0.0);
+        let t = now * 0.75 + bf.phase;
+        let mut pos = bf.home
+            + Vec3::new(t.sin() * 2.8, (t * 2.3).sin() * 0.45, (t * 0.85).cos() * 2.2);
+        if bf.spiral > 0.0 {
+            let k = 1.0 - bf.spiral;
+            pos.y += (k * PI).sin() * 2.6;
+            pos.x += (k * TAU * 2.0).cos() * 0.9 * bf.spiral;
+            pos.z += (k * TAU * 2.0).sin() * 0.9 * bf.spiral;
+        }
+        let vel = Vec3::new(t.cos() * 2.8, 0.0, -(t * 0.85).sin() * 2.2 * 0.85);
+        tf.translation = pos;
+        tf.rotation = Quat::from_rotation_y(vel.x.atan2(vel.z) + bf.spiral * TAU * 2.0);
+        let flap = (now * (14.0 + bf.spiral * 14.0) + bf.phase).sin() * 0.75;
+        if let Ok(mut lw) = child_tfs.get_mut(bf.left_wing) {
+            lw.rotation = Quat::from_rotation_z(-flap);
+        }
+        if let Ok(mut rw) = child_tfs.get_mut(bf.right_wing) {
+            rw.rotation = Quat::from_rotation_z(flap);
+        }
+    }
+
+    for mut bal in &mut balloons {
+        let was_popped = bal.popped > 0.0;
+        bal.popped = (bal.popped - dt).max(0.0);
+        if was_popped && bal.popped <= 0.0 {
+            audio.play_gain(Sfx::Twinkle, 0.45);
+        }
+        if let Ok(mut btf) = child_tfs.get_mut(bal.bulb) {
+            let sway = (now * 1.8 + bal.phase).sin() * 0.16;
+            btf.translation = Vec3::new(sway, 3.3 + (now * 2.2 + bal.phase).cos() * 0.12, 0.0);
+            let want = if bal.popped > 0.8 {
+                0.001
+            } else if bal.popped > 0.0 {
+                (1.0 - bal.popped / 0.8).clamp(0.001, 1.0)
+            } else {
+                1.0
+            };
+            let s = btf.scale.x + (want - btf.scale.x) * (dt * 12.0).min(1.0);
+            btf.scale = Vec3::splat(s.max(0.001));
+        }
+    }
+
+    for mut pw in &mut pinwheels {
+        pw.spin = (pw.spin - dt * 5.0).max(1.3);
+        pw.angle = (pw.angle + pw.spin * dt) % TAU;
+        if let Ok(mut rtf) = child_tfs.get_mut(pw.rotor) {
+            rtf.rotation = Quat::from_rotation_z(-pw.angle);
+        }
     }
 }
 
@@ -918,7 +1650,6 @@ fn fall_apples(
             commands.entity(entity).despawn();
             continue;
         }
-        // Call the nearest unicorn that has nothing better to do.
         let still_wanted = unicorns.iter().any(|(_, u)| u.apple == Some(entity));
         if apple.claimed && still_wanted {
             continue;
@@ -940,7 +1671,7 @@ fn fall_apples(
         if let Some((_, mut u)) = nearest {
             u.apple = Some(entity);
             u.mode = UMode::Walk;
-            u.speed = 4.2;
+            u.speed = 4.6;
             apple.claimed = true;
         }
     }
@@ -959,8 +1690,8 @@ fn drift_clouds(
     let dt = time.delta_secs().min(0.05);
     for (mut tf, mut cloud) in &mut clouds {
         tf.translation.x += cloud.speed * dt;
-        if tf.translation.x > 19.0 {
-            tf.translation.x = -19.0;
+        if tf.translation.x > 34.0 {
+            tf.translation.x = -34.0;
         }
         if cloud.rain > 0.0 {
             cloud.rain -= dt;
@@ -968,7 +1699,7 @@ fn drift_clouds(
             if cloud.drip <= 0.0 {
                 cloud.drip = 0.06;
                 let under = tf.translation + Vec3::new(rng.range(-1.8, 1.8), -0.8, rng.range(-0.6, 0.6));
-                burst(&mut commands, &kit, &mut rng, under, 1, Burst::Drops);
+                rain_drop(&mut commands, &kit, &mut rng, under);
             }
             if cloud.rain <= 0.0 {
                 // After the shower every flower perks up and the rainbow comes out.
@@ -1127,7 +1858,11 @@ fn run_wishes(
         wishes.firework -= dt;
         if wishes.firework <= 0.0 {
             wishes.firework = 0.35;
-            let at = Vec3::new(rng.range(-9.0, 9.0), rng.range(5.0, 9.0), rng.range(-6.0, 2.0));
+            let at = Vec3::new(
+                scene.cam_focus.x + rng.range(-12.0, 12.0),
+                rng.range(5.5, 10.5),
+                rng.range(-8.0, 3.0),
+            );
             burst(&mut commands, &kit, &mut rng, at, 10, Burst::Stars);
             let c = rng.pick(5);
             burst(&mut commands, &kit, &mut rng, at, 8, Burst::Sparkle(c));
@@ -1142,7 +1877,6 @@ fn run_wishes(
     if let Some(mut wish) = wishes.active.take() {
         wish.age += dt;
         if scene.night || wish.age > 55.0 {
-            // Bedtime, or the child is busy elsewhere: the wish quietly goes away.
             clear_wish(&mut commands, &mut unicorns, &mut gems, &bubbles, &wish);
             wishes.timer = 14.0;
         } else {
@@ -1158,7 +1892,6 @@ fn run_wishes(
         return;
     }
 
-    // Start a new wish with a unicorn that is free.
     let free: Vec<Entity> = unicorns
         .iter()
         .filter(|(_, u)| u.apple.is_none() && matches!(u.mode, UMode::Graze | UMode::Walk))
@@ -1169,16 +1902,17 @@ fn run_wishes(
         return;
     }
     let chosen = free[rng.pick(free.len())];
+    // Meet the child in the open meadow near where they are currently looking.
+    let wish_x = scene.cam_focus.x.clamp(-6.5, 6.5);
     if let Ok((_, mut u)) = unicorns.get_mut(chosen) {
         u.wishing = true;
         u.mode = UMode::Walk;
-        u.target = Vec3::new(0.0, 0.0, 2.4);
-        u.speed = 3.2;
+        u.target = Vec3::new(wish_x, 0.0, 2.2);
+        u.speed = 3.8;
     }
 
     let choices = wish_choices(wishes.done, &mut rng);
     let (want_shape, want_color) = choices[0];
-    // Shuffle which place the right answer sits in.
     let mut order: Vec<usize> = (0..choices.len()).collect();
     for i in (1..order.len()).rev() {
         order.swap(i, rng.pick(i + 1));
@@ -1186,8 +1920,8 @@ fn run_wishes(
     let spacing = if choices.len() == 2 { 4.6 } else { 3.6 };
     for (slot, &which) in order.iter().enumerate() {
         let (shape, color) = choices[which];
-        let x = (slot as f32 - (choices.len() as f32 - 1.0) * 0.5) * spacing;
-        let home = Vec3::new(x, 2.0, 6.6);
+        let x = wish_x + (slot as f32 - (choices.len() as f32 - 1.0) * 0.5) * spacing;
+        let home = Vec3::new(x, 2.2, 7.2);
         commands.spawn((
             Mesh3d(kit.shapes[shape].clone()),
             MeshMaterial3d(kit.glow[color].clone()),
@@ -1201,7 +1935,7 @@ fn run_wishes(
                 hint: false,
                 leaving: 0.0,
             },
-            Tappable { kind: TapKind::Gem, radius: 1.8, lift: 0.0 },
+            Tappable { kind: TapKind::Gem, radius: 1.85, lift: 0.0 },
         ));
     }
 
@@ -1262,7 +1996,6 @@ fn animate_gems(
                 continue;
             }
         } else {
-            // Grow in when the wish appears
             let grown = (tf.scale.x / GEM_SIZE + dt * 2.5).min(1.0);
             size *= grown.max(0.05);
             tf.translation = gem.home
@@ -1302,8 +2035,50 @@ fn animate_particles(
 }
 
 // ---------------------------------------------------------------------------------------------
-// Sky, counting stars, and the grown-up controls
+// Camera, sky, counting stars, and the grown-up controls
 // ---------------------------------------------------------------------------------------------
+
+fn update_camera(
+    time: Res<Time>,
+    keys: Res<ButtonInput<KeyCode>>,
+    mut scene: ResMut<Scene>,
+    mut cam_q: Query<&mut Transform, With<Camera3d>>,
+) {
+    let dt = time.delta_secs().min(0.05);
+    // Optional gentle arrow/WASD pan for grown-ups; toddlers explore just by tapping anywhere.
+    let mut pan = Vec2::ZERO;
+    if keys.pressed(KeyCode::ArrowLeft) || keys.pressed(KeyCode::KeyA) {
+        pan.x -= 1.0;
+    }
+    if keys.pressed(KeyCode::ArrowRight) || keys.pressed(KeyCode::KeyD) {
+        pan.x += 1.0;
+    }
+    if keys.pressed(KeyCode::ArrowUp) || keys.pressed(KeyCode::KeyW) {
+        pan.y -= 1.0;
+    }
+    if keys.pressed(KeyCode::ArrowDown) || keys.pressed(KeyCode::KeyS) {
+        pan.y += 1.0;
+    }
+    if pan != Vec2::ZERO {
+        scene.cam_goal = Vec2::new(
+            (scene.cam_goal.x + pan.x * 12.0 * dt).clamp(-10.5, 10.5),
+            (scene.cam_goal.y + pan.y * 8.0 * dt).clamp(-2.0, 3.8),
+        );
+    }
+    if scene.night {
+        scene.cam_goal = scene.cam_goal.lerp(Vec2::ZERO, (dt * 1.2).min(1.0));
+    }
+    let lerp_k = (dt * 2.4).min(1.0);
+    let cam_step = (scene.cam_goal - scene.cam_focus) * lerp_k;
+    scene.cam_focus += cam_step;
+
+    if let Ok(mut cam_tf) = cam_q.single_mut() {
+        let fx = scene.cam_focus.x;
+        let fz = scene.cam_focus.y;
+        *cam_tf = Transform::from_xyz(fx, 12.8, fz + 30.0)
+            .looking_at(Vec3::new(fx, 3.7, fz - 1.5), Vec3::Y);
+    }
+}
 
 fn day_night(
     time: Res<Time>,
@@ -1311,8 +2086,9 @@ fn day_night(
     mut sky: ResMut<ClearColor>,
     mut ambient: ResMut<GlobalAmbientLight>,
     mut sunlight: Query<&mut DirectionalLight>,
-    mut movers: Query<&mut Transform, Without<NightStar>>,
-    mut stars: Query<(&mut Transform, &NightStar)>,
+    mut movers: Query<&mut Transform, (Without<NightStar>, Without<Firefly>)>,
+    mut stars: Query<(&mut Transform, &NightStar), Without<Firefly>>,
+    mut fireflies: Query<(&mut Transform, &Firefly), Without<NightStar>>,
 ) {
     let dt = time.delta_secs().min(0.05);
     let now = time.elapsed_secs();
@@ -1328,16 +2104,24 @@ fn day_night(
         light.illuminance = mix(13_000.0, 2_200.0);
         light.color = Color::srgb(mix(1.0, 0.72), mix(0.95, 0.80), mix(0.86, 1.0));
     }
+    let fx = scene.cam_focus.x;
+    let fz = scene.cam_focus.y;
     if let Ok(mut tf) = movers.get_mut(scene.sun) {
-        tf.translation.y = mix(13.0, -12.0);
+        tf.translation = Vec3::new(fx - 16.5, mix(15.2, -12.0), fz - 17.0);
         tf.rotation = Quat::from_rotation_z(now * 0.15);
     }
     if let Ok(mut tf) = movers.get_mut(scene.moon) {
-        tf.translation.y = mix(-12.0, 13.0);
+        tf.translation = Vec3::new(fx + 16.5, mix(-12.0, 15.2), fz - 17.0);
     }
     for (mut tf, star) in &mut stars {
         let twinkle = 0.8 + (now * 2.0 + tf.translation.x).sin() * 0.2;
         tf.scale = Vec3::splat(star.0 * k * twinkle);
+    }
+    for (mut tf, ff) in &mut fireflies {
+        let t = now * 0.9 + ff.phase;
+        tf.translation = ff.home + Vec3::new(t.sin() * 1.1, (t * 1.7).cos() * 0.45, (t * 0.8).cos() * 1.1);
+        let glow = 0.55 + 0.45 * (now * 3.6 + ff.phase * 2.0).sin().abs();
+        tf.scale = Vec3::splat(0.18 * k * glow);
     }
 
     // The rainbow grows out of the ground and sinks back again.
@@ -1351,6 +2135,7 @@ fn day_night(
 
 fn counter_stars(
     time: Res<Time>,
+    scene: Res<Scene>,
     wishes: Res<Wishes>,
     kit: Res<Kit>,
     mut stars: Query<(&CounterStar, &mut MeshMaterial3d<StandardMaterial>, &mut Transform)>,
@@ -1364,7 +2149,8 @@ fn counter_stars(
         if mat.0 != *want {
             mat.0 = want.clone();
         }
-        let pulse = if lit { 0.95 + (now * 3.0 + star.0 as f32).sin() * 0.09 } else { 0.76 };
+        tf.translation = Vec3::new(scene.cam_focus.x - 4.4 + star.0 as f32 * 2.2, 14.6, scene.cam_focus.y - 4.5);
+        let pulse = if lit { 0.98 + (now * 3.0 + star.0 as f32).sin() * 0.09 } else { 0.78 };
         tf.scale = Vec3::splat(pulse);
         tf.rotation = Quat::from_rotation_z((now * 0.8 + star.0 as f32).sin() * 0.15);
     }
@@ -1399,7 +2185,6 @@ fn housekeeping(
     let Some(dir) = scene.shots.clone() else {
         return;
     };
-    // A pretend child: taps one of each kind of thing, then answers the wish wrongly and rightly.
     let pretend_tap = |kind: TapKind, taps: &mut Taps| {
         if let Some((entity, tf, t)) = targets.iter().find(|(_, _, t)| t.kind == kind) {
             taps.0.push(Tap { kind, entity: Some(entity), point: tf.translation + Vec3::Y * t.lift });
@@ -1408,12 +2193,14 @@ fn housekeeping(
     match scene.frame {
         4 => wishes.timer = 0.0,
         20 => pretend_tap(TapKind::Tree, &mut taps),
-        26 => pretend_tap(TapKind::Flower, &mut taps),
-        30 => pretend_tap(TapKind::Cloud, &mut taps),
-        34 => pretend_tap(TapKind::Unicorn, &mut taps),
-        38 => pretend_tap(TapKind::Princess, &mut taps),
-        42 => pretend_tap(TapKind::Castle, &mut taps),
-        46 => taps.0.push(Tap { kind: TapKind::Ground, entity: None, point: Vec3::new(-5.0, 0.0, 4.0) }),
+        24 => pretend_tap(TapKind::Flower, &mut taps),
+        28 => pretend_tap(TapKind::Cloud, &mut taps),
+        32 => pretend_tap(TapKind::Unicorn, &mut taps),
+        36 => pretend_tap(TapKind::Princess, &mut taps),
+        40 => pretend_tap(TapKind::Castle, &mut taps),
+        44 => pretend_tap(TapKind::Bunny, &mut taps),
+        48 => pretend_tap(TapKind::Pinwheel, &mut taps),
+        52 => pretend_tap(TapKind::Boat, &mut taps),
         96 => {
             commands
                 .spawn(Screenshot::primary_window())
@@ -1422,7 +2209,7 @@ fn housekeeping(
         100 | 112 => {
             let want_correct = scene.frame == 112;
             if let Some((entity, _)) = gems.iter().find(|(_, g)| g.correct == want_correct) {
-                taps.0.push(Tap { kind: TapKind::Gem, entity: Some(entity), point: Vec3::new(0.0, 2.0, 6.6) });
+                taps.0.push(Tap { kind: TapKind::Gem, entity: Some(entity), point: Vec3::new(0.0, 2.2, 7.2) });
             }
         }
         128 => {
@@ -1430,26 +2217,52 @@ fn housekeeping(
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(dir.join("wish_granted.png")));
         }
-        140 => {
+        // Pan left to the Fairy Grove & Picnic
+        136 => {
+            scene.cam_goal = Vec2::new(-10.0, 1.5);
+            pretend_tap(TapKind::Cake, &mut taps);
+            pretend_tap(TapKind::Mushroom, &mut taps);
+            pretend_tap(TapKind::Balloon, &mut taps);
+            pretend_tap(TapKind::CarrotPatch, &mut taps);
+        }
+        200 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(dir.join("fairy_grove.png")));
+        }
+        // Pan right to the Sparkling Duck Pond
+        208 => {
+            scene.cam_goal = Vec2::new(10.0, 1.2);
+            pretend_tap(TapKind::Duck, &mut taps);
+            pretend_tap(TapKind::Butterfly, &mut taps);
+        }
+        270 => {
+            commands
+                .spawn(Screenshot::primary_window())
+                .observe(save_to_disk(dir.join("duck_pond.png")));
+        }
+        // Center + night with glowing fireflies
+        278 => {
+            scene.cam_goal = Vec2::ZERO;
             scene.night = true;
             audio.set_night(true);
         }
-        260 => {
+        380 => {
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(dir.join("night.png")));
         }
-        270 => {
+        390 => {
             scene.night = false;
             scene.rainbow_time = 20.0;
             wishes.lit = 3;
         }
-        350 => {
+        470 => {
             commands
                 .spawn(Screenshot::primary_window())
                 .observe(save_to_disk(dir.join("rainbow.png")));
         }
-        362 => {
+        482 => {
             exit.write(AppExit::Success);
         }
         _ => {}
@@ -1466,7 +2279,6 @@ mod tests {
         for done in 0..40 {
             let choices = wish_choices(done, &mut rng);
             assert_eq!(choices.len(), if done < 2 { 2 } else { 3 });
-            // No two gems on offer are ever the same, so there is exactly one right answer.
             for (i, a) in choices.iter().enumerate() {
                 for b in &choices[i + 1..] {
                     assert_ne!(a, b);
@@ -1482,13 +2294,25 @@ mod tests {
     }
 
     #[test]
-    fn meadow_points_stay_on_the_grass_and_out_of_the_castle() {
+    fn meadow_points_stay_on_the_grass_and_clear_of_landmarks() {
         let mut rng = Rng(7);
-        for _ in 0..500 {
+        for _ in 0..800 {
             let p = meadow_point(&mut rng);
-            assert!(p.length() <= 9.3);
-            assert!(!(p.z < -3.4 && p.x.abs() < 4.9));
+            assert!(island_norm_r(p.x, p.z) <= 0.91);
+            assert!(!in_castle_footprint(p));
+            assert!(!in_pond_footprint(p, 1.25));
+            assert!(!in_picnic_footprint(p, 0.85));
         }
+    }
+
+    #[test]
+    fn clamp_walkable_keeps_princess_out_of_pond_and_castle() {
+        let wet = clamp_walkable(POND_CENTER + Vec3::new(0.5, 0.0, 0.2));
+        assert!(!in_pond_footprint(wet, 0.90));
+        let wall = clamp_walkable(CASTLE_AT);
+        assert!(wall.z >= -6.7);
+        let sea = clamp_walkable(Vec3::new(50.0, 0.0, 50.0));
+        assert!(island_norm_r(sea.x, sea.z) <= 1.05);
     }
 
     #[test]

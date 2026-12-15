@@ -31,6 +31,12 @@ pub enum Sfx {
     Bell,
     Twinkle,
     Splash,
+    Quack,
+    Squeak,
+    Boing,
+    Flutter,
+    Toot,
+    Whoosh,
     Note(u8),
 }
 
@@ -77,6 +83,12 @@ impl Audio {
         bank.insert(Sfx::Bell, Arc::new(church_bell()));
         bank.insert(Sfx::Twinkle, Arc::new(arpeggio(&[1568.0, 2093.0, 1760.0], 0.16, 0.9, 0.22)));
         bank.insert(Sfx::Splash, Arc::new(rain_patter()));
+        bank.insert(Sfx::Quack, Arc::new(quack()));
+        bank.insert(Sfx::Squeak, Arc::new(squeak()));
+        bank.insert(Sfx::Boing, Arc::new(boing()));
+        bank.insert(Sfx::Flutter, Arc::new(arpeggio(&[1760.0, 2349.0, 2637.0, 3520.0], 0.045, 0.35, 0.24)));
+        bank.insert(Sfx::Toot, Arc::new(toot()));
+        bank.insert(Sfx::Whoosh, Arc::new(whoosh()));
         // C major pentatonic across two octaves
         let scale = [523.25, 587.33, 659.25, 783.99, 880.0, 1046.5, 1174.7, 1318.5];
         for (i, f) in scale.iter().enumerate() {
@@ -256,6 +268,115 @@ fn rain_patter() -> Vec<i16> {
     let mut out = Vec::with_capacity(n * 2);
     for v in mix {
         push(&mut out, v);
+    }
+    out
+}
+
+/// Two cheerful little duck quacks.
+fn quack() -> Vec<i16> {
+    let secs = 0.44_f32;
+    let n = (secs * SAMPLE_RATE as f32) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    let mut phase = 0.0_f32;
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let pulse = |start: f32| {
+            let d = t - start;
+            if (0.0..0.15).contains(&d) {
+                let k = d / 0.15;
+                ((k / 0.12).min(1.0) * (1.0 - k).powf(0.8), 620.0 - 180.0 * k + 90.0 * (k * std::f32::consts::PI).sin())
+            } else {
+                (0.0, 500.0)
+            }
+        };
+        let (e1, f1) = pulse(0.0);
+        let (e2, f2) = pulse(0.20);
+        let (env, freq) = if e1 >= e2 { (e1, f1) } else { (e2, f2) };
+        phase += TAU * freq / SAMPLE_RATE as f32;
+        // Nasal duck harmonics
+        let v = 0.55 * phase.sin() + 0.55 * (phase * 2.0).sin() + 0.35 * (phase * 3.0).sin() + 0.20 * (phase * 4.0).sin();
+        push(&mut out, v * env * 0.24);
+    }
+    out
+}
+
+/// A tiny happy bunny squeak-chirp.
+fn squeak() -> Vec<i16> {
+    let secs = 0.22_f32;
+    let n = (secs * SAMPLE_RATE as f32) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    let mut phase = 0.0_f32;
+    for i in 0..n {
+        let k = i as f32 / n as f32;
+        let f = 1050.0 + 950.0 * (k * std::f32::consts::PI).sin();
+        phase += TAU * f / SAMPLE_RATE as f32;
+        let env = (k / 0.10).min(1.0) * (1.0 - k).powf(1.1);
+        let v = phase.sin() + 0.25 * (phase * 2.0).sin();
+        push(&mut out, v * env * 0.34);
+    }
+    out
+}
+
+/// A springy mushroom boing.
+fn boing() -> Vec<i16> {
+    let secs = 0.48_f32;
+    let n = (secs * SAMPLE_RATE as f32) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    let mut phase = 0.0_f32;
+    for i in 0..n {
+        let k = i as f32 / n as f32;
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let f = 220.0 + 340.0 * k + 85.0 * (TAU * 13.0 * t).sin() * (1.0 - k);
+        phase += TAU * f / SAMPLE_RATE as f32;
+        let env = (k / 0.04).min(1.0) * (1.0 - k).powf(1.2);
+        let v = phase.sin() + 0.22 * (phase * 2.0).sin();
+        push(&mut out, v * env * 0.42);
+    }
+    out
+}
+
+/// A friendly toy boat horn toot-toot.
+fn toot() -> Vec<i16> {
+    let secs = 0.56_f32;
+    let n = (secs * SAMPLE_RATE as f32) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    for i in 0..n {
+        let t = i as f32 / SAMPLE_RATE as f32;
+        let note = |start: f32, dur: f32| {
+            let d = t - start;
+            if (0.0..dur).contains(&d) {
+                (d / 0.02).min(1.0) * ((dur - d) / 0.04).min(1.0)
+            } else {
+                0.0
+            }
+        };
+        let env = note(0.0, 0.17).max(note(0.24, 0.28));
+        let f = 392.0; // warm G4
+        let v = (TAU * f * t).sin()
+            + 0.45 * (TAU * f * 2.0 * t).sin()
+            + 0.25 * (TAU * f * 3.0 * t).sin()
+            + 0.35 * (TAU * f * 1.25 * t).sin();
+        push(&mut out, v * env * 0.24);
+    }
+    out
+}
+
+/// A soft breezy pinwheel whoosh with chimes.
+fn whoosh() -> Vec<i16> {
+    let secs = 0.45_f32;
+    let n = (secs * SAMPLE_RATE as f32) as usize;
+    let mut out = Vec::with_capacity(n * 2);
+    let mut seed = 0x51A7_1234_u32;
+    let mut low = 0.0_f32;
+    for i in 0..n {
+        let k = i as f32 / n as f32;
+        let t = i as f32 / SAMPLE_RATE as f32;
+        seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        let noise = (seed >> 9) as f32 / 4_194_304.0 - 1.0;
+        low += (noise - low) * 0.10;
+        let env = (k * std::f32::consts::PI).sin().powf(1.2);
+        let chime = (TAU * (784.0 + 520.0 * k) * t).sin() * 0.25;
+        push(&mut out, (low * 0.55 + chime) * env * 0.55);
     }
     out
 }
