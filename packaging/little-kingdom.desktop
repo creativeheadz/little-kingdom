@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=Little Kingdom
+Comment=A gentle unicorn-and-princess island toy for very young children
+Exec=little-kingdom
+Icon=little-kingdom
+Categories=Game;Education;KidsGame;
+Terminal=false
